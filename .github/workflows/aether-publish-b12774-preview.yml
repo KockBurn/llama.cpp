@@ -1,0 +1,49 @@
+name: Publish Aether llama.cpp b12774 CUDA 12.4 preview
+on:
+  push:
+    branches: ['release/publish-b12774-cuda12.4-preview']
+permissions:
+  contents: write
+concurrency:
+  group: aether-llama-b12774-cuda12.4-preview
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: KockBurn/llama.cpp
+    steps:
+      - name: Download and verify exact upstream Windows archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=ggml-org/llama.cpp
+          tag=b12774
+          gh api "repos/$upstream/releases/tags/$tag" --jq '.target_commitish' | grep -Fx '171527522610996f5f0acf12334e185156ca8f44'
+          gh release download "$tag" --repo "$upstream" --pattern 'llama-b12774-bin-win-cuda-12.4-x64.zip' --pattern 'cudart-llama-bin-win-cuda-12.4-x64.zip'
+          printf '%s\n' '7c2f8e99f7ffe244e5cba92e6c2b65f1d04fbabe8d4eb304d3fa200778ccf8f3  llama-b12774-bin-win-cuda-12.4-x64.zip' '8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6  cudart-llama-bin-win-cuda-12.4-x64.zip' > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile("llama-b12774-bin-win-cuda-12.4-x64.zip") as z:
+              assert z.testzip() is None
+              names = {pathlib.PurePosixPath(n).name.lower() for n in z.namelist()}
+              assert {"llama-server.exe", "llama-cli.exe", "ggml-cuda.dll"} <= names
+          with zipfile.ZipFile("cudart-llama-bin-win-cuda-12.4-x64.zip") as z:
+              assert z.testzip() is None
+              names = {pathlib.PurePosixPath(n).name.lower() for n in z.namelist()}
+              assert {"cudart64_12.dll", "cublas64_12.dll", "cublaslt64_12.dll"} <= names
+          PY
+          printf '%s\n' 'Upstream repository: ggml-org/llama.cpp' 'Upstream release: b12774' 'Source commit: 171527522610996f5f0acf12334e185156ca8f44' 'CUDA: 12.4' 'Platform: Windows x64' 'Original upstream archives; no compilation or modification' 'Validation: archive SHA-256, ZIP integrity and required file names only; GPU inference not tested' > BUILD.txt
+      - name: Publish matched archives as preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view b12774-cuda12.4-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing overwrite.'
+            exit 1
+          fi
+          gh release create b12774-cuda12.4-preview llama-b12774-bin-win-cuda-12.4-x64.zip cudart-llama-bin-win-cuda-12.4-x64.zip SHA256SUMS.txt BUILD.txt --repo "$GH_REPO" --target '171527522610996f5f0acf12334e185156ca8f44' --title 'Aether llama.cpp v1.1.0 / b12774 / CUDA 12.4 (Preview)' --notes 'Exact official upstream Windows CUDA 12.4 archives from b12774, associated with the v1.1.0 release. Both original ZIP hashes verified. Extract both together into an isolated directory; never mix with other builds. GPU, model, vision, Open WebUI and tool-call validation pending. Not an approved production recovery baseline.' --prerelease --latest=false
+          gh release view b12774-cuda12.4-preview --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,assets,url
